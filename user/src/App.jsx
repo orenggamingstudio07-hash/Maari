@@ -10,6 +10,8 @@ import RikshaMenuModal from './components/RikshaMenuModal';
 import WalletModal from './components/WalletModal';
 import HowToPlayModal from './components/HowToPlayModal';
 import AuthModal from './components/AuthModal';
+import BetHistoryModal from './components/BetHistoryModal';
+import { formatRoundCode, formatBetCode } from './historyUtils';
 import { sound } from './soundEngine';
 import {
   initProviderSession,
@@ -56,6 +58,7 @@ export default function App() {
   const [gameState, setGameState] = useState('WAITING'); // WAITING, FLYING, CRASHED
   const [multiplier, setMultiplier] = useState(1.00);
   const [roundNumber, setRoundNumber] = useState(1001);
+  const [roundCode, setRoundCode] = useState(null);
   const [countdownProgress, setCountdownProgress] = useState(1);
   const [recentHistory, setRecentHistory] = useState(() => readCachedHistory());
   const [allBets, setAllBets] = useState([]);
@@ -69,6 +72,7 @@ export default function App() {
   const [showTop20, setShowTop20] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
   const [showWallet, setShowWallet] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [showHowToPlay, setShowHowToPlay] = useState(false);
   const [showAuth, setShowAuth] = useState(false);
   const [toasts, setToasts] = useState([]);
@@ -284,6 +288,7 @@ export default function App() {
       setGameState(data.state);
       setMultiplier(data.currentMultiplier || 1.00);
       setRoundNumber(data.roundNumber);
+      if (data.roundCode) setRoundCode(data.roundCode);
       if (Array.isArray(data.recentHistory) && data.recentHistory.length > 0) {
         setRecentHistory(data.recentHistory);
       }
@@ -301,6 +306,7 @@ export default function App() {
       setGameState('WAITING');
       setMultiplier(1.00);
       setRoundNumber(data.roundNumber);
+      if (data.roundCode) setRoundCode(data.roundCode);
       setAllBets(data.activeBets || []);
       setActiveBets({});
       setCountdownProgress(1);
@@ -318,6 +324,7 @@ export default function App() {
     s.on('round:started', (data) => {
       setGameState('FLYING');
       setRoundNumber(data.roundNumber);
+      if (data.roundCode) setRoundCode(data.roundCode);
       sound.startFlightSound();
       notifyRoundStarted(data.roundNumber, { multiplierStart: 1 });
     });
@@ -373,7 +380,10 @@ export default function App() {
 
       const newRound = {
         round_number: data.roundNumber,
+        roundCode: data.roundCode || roundCode,
+        round_code: data.roundCode || roundCode,
         crash_multiplier: data.finalMultiplier,
+        crashedAt: new Date().toISOString(),
         server_seed: data.serverSeed,
         client_seed: data.clientSeed,
         nonce: data.nonce,
@@ -479,36 +489,47 @@ export default function App() {
     }, (res) => {
       if (res && res.success) {
         const betRound = res.roundNumber ?? roundNumber;
+        const nowIso = new Date().toISOString();
+        const betCodeVal = res.betCode || formatBetCode(res.betId, nowIso);
+        const roundCodeVal = res.roundCode || roundCode || formatRoundCode(betRound, nowIso);
         setActiveBets(prev => ({
           ...prev,
           [panelId]: {
             id: res.betId,
             betId: res.betId,
+            betCode: betCodeVal,
             roundId: res.roundId ?? betRound,
             roundNumber: betRound,
+            roundCode: roundCodeVal,
             userId: user.id,
             panelId,
             betAmount: amount,
             autoCashout,
-            status: 'active'
+            status: 'active',
+            createdAt: nowIso
           }
         }));
         setMyBets(prev => {
           const entry = {
             id: res.betId,
             betId: res.betId,
+            betCode: betCodeVal,
+            bet_code: betCodeVal,
             roundId: betRound,
             roundNumber: betRound,
             round_id: res.roundId ?? betRound,
             round_number: betRound,
+            roundCode: roundCodeVal,
+            round_code: roundCodeVal,
             panelId,
             betAmount: amount,
             bet_amount: amount,
             cashoutMultiplier: null,
             winAmount: 0,
-            status: 'active'
+            status: 'active',
+            createdAt: nowIso
           };
-          return [entry, ...prev.filter(b => (b.betId ?? b.id) !== res.betId)].slice(0, 50);
+          return [entry, ...prev.filter(b => (b.betId ?? b.id) !== res.betId)].slice(0, 100);
         });
         if (res.newBalance != null) {
           setUser(prev => ({ ...prev, balance: res.newBalance }));
@@ -671,6 +692,7 @@ export default function App() {
               myBets={myBets}
               currentUserId={user?.id}
               currentRoundNumber={roundNumber}
+              currentRoundCode={roundCode}
             />
           </div>
 
@@ -743,9 +765,8 @@ export default function App() {
             ).map((m, idx) => (
               <span
                 key={idx}
-                className={`shrink-0 bg-[#16050a]/90 border border-[#eab308]/25 rounded-lg px-2 md:px-2.5 py-0.5 md:py-1 text-[11px] md:text-xs font-extrabold tabular-nums shadow ${
-                  m >= 2 ? 'text-[#facc15]' : 'text-[#fda4af]'
-                }`}
+                className={`shrink-0 bg-[#16050a]/90 border border-[#eab308]/25 rounded-lg px-2 md:px-2.5 py-0.5 md:py-1 text-[11px] md:text-xs font-extrabold tabular-nums shadow ${m >= 2 ? 'text-[#facc15]' : 'text-[#fda4af]'
+                  }`}
               >
                 {m.toFixed(2)}x
               </span>
@@ -770,10 +791,22 @@ export default function App() {
           onToggleSound={toggleSound}
           onToggleMusic={toggleMusic}
           onOpenWallet={() => setShowWallet(true)}
+          onOpenHistory={() => setShowHistory(true)}
           onOpenHowToPlay={() => setShowHowToPlay(true)}
           onOpenAuth={() => setShowAuth(true)}
           onLogout={handleLogout}
           onClose={() => setShowMenu(false)}
+        />
+      )}
+
+      {showHistory && (
+        <BetHistoryModal
+          token={token}
+          myBets={myBets}
+          recentHistory={recentHistory}
+          currentRoundNumber={roundNumber}
+          currentRoundCode={roundCode}
+          onClose={() => setShowHistory(false)}
         />
       )}
 

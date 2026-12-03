@@ -13,6 +13,9 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -21,6 +24,8 @@ import java.util.stream.Collectors;
  */
 @Component
 public class DataStore {
+  private static final ZoneId IST_ZONE = ZoneId.of("Asia/Kolkata");
+  private static final DateTimeFormatter YMD_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
   private final MongoTemplate mongo;
   private final BCryptPasswordEncoder bcrypt = new BCryptPasswordEncoder(10);
   private final String databaseName;
@@ -262,8 +267,11 @@ public class DataStore {
                                             String hash, String seedHash, long nonce, String chainHash,
                                             double crashMultiplier) {
     GameRound r = new GameRound();
+    String nowIso = Instant.now().toString();
+    String ymd = formatYmd(nowIso);
     r.id = next("game_rounds");
     r.roundNumber = roundNumber;
+    r.roundCode = formatCode("RND", ymd, roundNumber);
     r.serverSeed = serverSeed;
     r.clientSeed = clientSeed;
     r.hash = hash;
@@ -272,7 +280,7 @@ public class DataStore {
     r.chainHash = chainHash;
     r.crashMultiplier = crashMultiplier;
     r.status = "waiting";
-    r.startedAt = Instant.now().toString();
+    r.startedAt = nowIso;
     return mongo.save(r);
   }
 
@@ -318,14 +326,28 @@ public class DataStore {
   }
 
   public synchronized Bet insertBet(long roundId, long userId, int panelId, double amount, Double autoCashout) {
-    return insertBet(roundId, userId, panelId, amount, autoCashout, "local", null);
+    return insertBet(roundId, null, userId, panelId, amount, autoCashout, "local", null);
   }
 
   public synchronized Bet insertBet(long roundId, long userId, int panelId, double amount, Double autoCashout,
                                     String walletSource, String providerCode) {
+    return insertBet(roundId, null, userId, panelId, amount, autoCashout, walletSource, providerCode);
+  }
+
+  public synchronized Bet insertBet(long roundId, String roundCode, long userId, int panelId, double amount,
+                                    Double autoCashout, String walletSource, String providerCode) {
     Bet b = new Bet();
+    String nowIso = Instant.now().toString();
+    String ymd = formatYmd(nowIso);
     b.id = next("bets");
+    b.betCode = formatCode("BET", ymd, b.id);
     b.roundId = roundId;
+    if (roundCode != null && !roundCode.isBlank()) {
+      b.roundCode = roundCode;
+    } else {
+      GameRound gr = mongo.findById(roundId, GameRound.class);
+      b.roundCode = gr != null ? resolveRoundCode(gr) : formatCode("RND", ymd, roundId);
+    }
     b.userId = userId;
     b.panelId = panelId;
     b.betAmount = amount;
@@ -335,7 +357,7 @@ public class DataStore {
     b.status = "active";
     b.walletSource = walletSource == null || walletSource.isBlank() ? "local" : walletSource.trim();
     b.providerCode = providerCode;
-    b.createdAt = Instant.now().toString();
+    b.createdAt = nowIso;
     return mongo.save(b);
   }
 
@@ -476,29 +498,260 @@ public class DataStore {
             .with(Sort.by(Sort.Direction.DESC, "_id"))
             .limit(safeLimit),
         Bet.class);
-    return list.stream().map(b -> {
-      GameRound r = mongo.findById(b.roundId, GameRound.class);
-      long roundNumber = r != null ? r.roundNumber : b.roundId;
+    return enrichBets(list);
+  }
+
+  /** Admin Player-wise Bet History (per-player summary + detailed bets). */
+  public synchronized Map<String, Object> adminPlayerHistory(Long userIdFilter, int limit) {
+    int safeLimit = Math.max(1, Math.min(limit, 200));
+    List<User> allUsers = listUsers();
+    Map<Long, User> userById = new HashMap<>();
+    for (User u : allUsers) userById.put(u.id, u);
+
+    List<Bet> allRealBets = mongo.find(
+        Query.query(Criteria.where("user_id").gt(0))
+            .with(Sort.by(Sort.Direction.DESC, "_id")),
+        Bet.class);
+
+    Map<Long, Map<String, Object>> statsByUser = new LinkedHashMap<>();
+    for (User u : allUsers) {
+      if (!"player".equals(u.role)) continue;
+      Map<String, Object> s = new LinkedHashMap<>();
+      s.put("userId", u.id);
+      s.put("username", u.username);
+      s.put("email", u.email);
+      s.put("balance", u.balance);
+      s.put("totalBets", 0L);
+      s.put("wins", 0L);
+      s.put("losses", 0L);
+      s.put("cancelled", 0L);
+      s.put("totalWagered", 0.0);
+      s.put("totalPayout", 0.0);
+      s.put("netProfitLoss", 0.0);
+      s.put("lastBetAt", null);
+      statsByUser.put(u.id, s);
+    }
+
+    for (Bet b : allRealBets) {
+      User u = userById.get(b.userId);
+      Map<String, Object> s = statsByUser.computeIfAbsent(b.userId, id -> {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("userId", id);
+        m.put("username", u != null ? u.username : "Player #" + id);
+        m.put("email", u != null ? u.email : "");
+        m.put("balance", u != null ? u.balance : 0.0);
+        m.put("totalBets", 0L);
+        m.put("wins", 0L);
+        m.put("losses", 0L);
+        m.put("cancelled", 0L);
+        m.put("totalWagered", 0.0);
+        m.put("totalPayout", 0.0);
+        m.put("netProfitLoss", 0.0);
+        m.put("lastBetAt", null);
+        return m;
+      });
+      if (s.get("lastBetAt") == null) s.put("lastBetAt", b.createdAt);
+      s.put("totalBets", ((Number) s.get("totalBets")).longValue() + 1);
+      if ("cancelled".equals(b.status)) {
+        s.put("cancelled", ((Number) s.get("cancelled")).longValue() + 1);
+      } else {
+        double wager = ((Number) s.get("totalWagered")).doubleValue() + b.betAmount;
+        double payout = ((Number) s.get("totalPayout")).doubleValue() + ("cashed_out".equals(b.status) ? b.winAmount : 0.0);
+        s.put("totalWagered", round2(wager));
+        s.put("totalPayout", round2(payout));
+        s.put("netProfitLoss", round2(payout - wager));
+        if ("cashed_out".equals(b.status)) {
+          s.put("wins", ((Number) s.get("wins")).longValue() + 1);
+        } else if ("lost".equals(b.status)) {
+          s.put("losses", ((Number) s.get("losses")).longValue() + 1);
+        }
+      }
+    }
+
+    List<Bet> filtered = allRealBets.stream()
+        .filter(b -> userIdFilter == null || userIdFilter <= 0 || b.userId == userIdFilter)
+        .limit(safeLimit)
+        .collect(Collectors.toList());
+
+    List<Map<String, Object>> playerSummaries = new ArrayList<>(statsByUser.values());
+    playerSummaries.sort((a, b) -> Long.compare(
+        ((Number) b.get("totalBets")).longValue(),
+        ((Number) a.get("totalBets")).longValue()));
+
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("players", playerSummaries);
+    out.put("bets", enrichBets(filtered, userById));
+    return out;
+  }
+
+  /** Admin Round-wise History (each round with RND code and its player bets). */
+  public synchronized List<Map<String, Object>> adminRoundHistory(int limit) {
+    int safeLimit = Math.max(1, Math.min(limit, 200));
+    List<GameRound> rounds = mongo.find(
+        new Query().with(Sort.by(Sort.Direction.DESC, "round_number")).limit(safeLimit),
+        GameRound.class);
+    if (rounds.isEmpty()) return List.of();
+
+    Set<Long> roundIds = rounds.stream().map(r -> r.id).collect(Collectors.toSet());
+    List<Bet> bets = mongo.find(
+        Query.query(Criteria.where("round_id").in(roundIds).and("user_id").gt(0))
+            .with(Sort.by(Sort.Direction.DESC, "_id")),
+        Bet.class);
+
+    Map<Long, GameRound> roundById = new HashMap<>();
+    for (GameRound r : rounds) roundById.put(r.id, r);
+    Map<Long, User> userById = new HashMap<>();
+    for (User u : listUsers()) userById.put(u.id, u);
+
+    Map<Long, List<Map<String, Object>>> betsByRound = new HashMap<>();
+    for (Bet b : bets) {
+      GameRound r = roundById.get(b.roundId);
+      betsByRound.computeIfAbsent(b.roundId, k -> new ArrayList<>())
+          .add(betHistoryMap(b, r, userById.get(b.userId)));
+    }
+
+    List<Map<String, Object>> out = new ArrayList<>(rounds.size());
+    for (GameRound r : rounds) {
+      List<Map<String, Object>> rBets = betsByRound.getOrDefault(r.id, List.of());
+      double totalWagered = 0;
+      double totalPayout = 0;
+      long wins = 0;
+      long losses = 0;
+      for (Map<String, Object> bm : rBets) {
+        String st = String.valueOf(bm.get("status"));
+        if ("cancelled".equals(st)) continue;
+        double amt = ((Number) bm.getOrDefault("betAmount", 0)).doubleValue();
+        double win = "cashed_out".equals(st) ? ((Number) bm.getOrDefault("winAmount", 0)).doubleValue() : 0.0;
+        totalWagered += amt;
+        totalPayout += win;
+        if ("cashed_out".equals(st)) wins++;
+        else if ("lost".equals(st)) losses++;
+      }
+
+      String roundCode = resolveRoundCode(r);
       Map<String, Object> m = new LinkedHashMap<>();
-      m.put("id", b.id);
-      m.put("betId", b.id);
-      m.put("bet_id", b.id);
-      m.put("round_id", b.roundId);
-      m.put("roundId", roundNumber);
-      m.put("roundNumber", roundNumber);
-      m.put("round_number", roundNumber);
-      m.put("panelId", b.panelId);
-      m.put("bet_amount", b.betAmount);
-      m.put("betAmount", b.betAmount);
-      m.put("cashout_multiplier", b.cashoutMultiplier);
-      m.put("cashoutMultiplier", b.cashoutMultiplier);
-      m.put("win_amount", b.winAmount);
-      m.put("winAmount", b.winAmount);
-      m.put("status", b.status);
-      m.put("created_at", b.createdAt);
-      m.put("round_crash_multiplier", r != null ? r.crashMultiplier : 1.0);
-      return m;
-    }).collect(Collectors.toList());
+      m.put("id", r.id);
+      m.put("roundId", r.id);
+      m.put("roundNumber", r.roundNumber);
+      m.put("round_number", r.roundNumber);
+      m.put("roundCode", roundCode);
+      m.put("round_code", roundCode);
+      m.put("crashMultiplier", r.crashMultiplier);
+      m.put("crash_multiplier", r.crashMultiplier);
+      m.put("status", r.status);
+      m.put("startedAt", r.startedAt);
+      m.put("crashedAt", r.crashedAt);
+      m.put("serverSeed", r.serverSeed);
+      m.put("clientSeed", r.clientSeed);
+      m.put("seedHash", r.seedHash);
+      m.put("nonce", r.nonce);
+      m.put("chainHash", r.chainHash);
+      m.put("totalBets", rBets.size());
+      m.put("winsCount", wins);
+      m.put("lossesCount", losses);
+      m.put("totalWagered", round2(totalWagered));
+      m.put("totalPayout", round2(totalPayout));
+      m.put("houseProfitLoss", round2(totalWagered - totalPayout));
+      m.put("bets", rBets);
+      out.add(m);
+    }
+    return out;
+  }
+
+  private List<Map<String, Object>> enrichBets(List<Bet> list) {
+    return enrichBets(list, null);
+  }
+
+  private List<Map<String, Object>> enrichBets(List<Bet> list, Map<Long, User> preloadedUsers) {
+    if (list.isEmpty()) return List.of();
+    Set<Long> rids = list.stream().map(b -> b.roundId).collect(Collectors.toSet());
+    Map<Long, GameRound> roundById = new HashMap<>();
+    for (GameRound r : mongo.find(Query.query(Criteria.where("_id").in(rids)), GameRound.class)) {
+      roundById.put(r.id, r);
+    }
+    Map<Long, User> userById = preloadedUsers != null ? preloadedUsers : new HashMap<>();
+    if (preloadedUsers == null) {
+      Set<Long> uids = list.stream().map(b -> b.userId).collect(Collectors.toSet());
+      for (User u : mongo.find(Query.query(Criteria.where("_id").in(uids)), User.class)) {
+        userById.put(u.id, u);
+      }
+    }
+    return list.stream()
+        .map(b -> betHistoryMap(b, roundById.get(b.roundId), userById.get(b.userId)))
+        .collect(Collectors.toList());
+  }
+
+  private static Map<String, Object> betHistoryMap(Bet b, GameRound r, User u) {
+    long roundNumber = r != null ? r.roundNumber : b.roundId;
+    String betCode = resolveBetCode(b);
+    String roundCode = r != null ? resolveRoundCode(r)
+        : (b.roundCode != null && !b.roundCode.isBlank()
+            ? b.roundCode
+            : formatCode("RND", formatYmd(b.createdAt), roundNumber));
+    Double profitLoss = computeProfitLoss(b);
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("id", b.id);
+    m.put("betId", b.id);
+    m.put("bet_id", b.id);
+    m.put("betCode", betCode);
+    m.put("bet_code", betCode);
+    m.put("round_id", b.roundId);
+    m.put("roundId", roundNumber);
+    m.put("roundNumber", roundNumber);
+    m.put("round_number", roundNumber);
+    m.put("roundCode", roundCode);
+    m.put("round_code", roundCode);
+    m.put("userId", b.userId);
+    m.put("user_id", b.userId);
+    m.put("username", u != null ? u.username : "Player #" + b.userId);
+    m.put("panelId", b.panelId);
+    m.put("bet_amount", b.betAmount);
+    m.put("betAmount", b.betAmount);
+    m.put("cashout_multiplier", b.cashoutMultiplier);
+    m.put("cashoutMultiplier", b.cashoutMultiplier);
+    m.put("win_amount", b.winAmount);
+    m.put("winAmount", b.winAmount);
+    m.put("profit_loss", profitLoss);
+    m.put("profitLoss", profitLoss);
+    m.put("status", b.status);
+    m.put("walletSource", b.walletSource);
+    m.put("created_at", b.createdAt);
+    m.put("createdAt", b.createdAt);
+    m.put("round_crash_multiplier", r != null ? r.crashMultiplier : 1.0);
+    m.put("roundCrashMultiplier", r != null ? r.crashMultiplier : 1.0);
+    return m;
+  }
+
+  public static Double computeProfitLoss(Bet b) {
+    if ("cashed_out".equals(b.status)) return round2(b.winAmount - b.betAmount);
+    if ("cancelled".equals(b.status)) return 0.0;
+    if ("active".equals(b.status)) return null;
+    return round2(-b.betAmount);
+  }
+
+  public static String resolveRoundCode(GameRound r) {
+    if (r == null) return null;
+    if (r.roundCode != null && !r.roundCode.isBlank()) return r.roundCode;
+    return formatCode("RND", formatYmd(r.startedAt), r.roundNumber);
+  }
+
+  public static String resolveBetCode(Bet b) {
+    if (b == null) return null;
+    if (b.betCode != null && !b.betCode.isBlank()) return b.betCode;
+    return formatCode("BET", formatYmd(b.createdAt), b.id);
+  }
+
+  public static String formatYmd(String isoTimestamp) {
+    try {
+      Instant inst = (isoTimestamp != null && !isoTimestamp.isBlank()) ? Instant.parse(isoTimestamp) : Instant.now();
+      return ZonedDateTime.ofInstant(inst, IST_ZONE).format(YMD_FMT);
+    } catch (Exception e) {
+      return ZonedDateTime.now(IST_ZONE).format(YMD_FMT);
+    }
+  }
+
+  public static String formatCode(String prefix, String ymd, long count) {
+    return String.format(Locale.ROOT, "%s-%s-%04d", prefix, ymd, Math.max(1L, count));
   }
 
   private long next(String key) {

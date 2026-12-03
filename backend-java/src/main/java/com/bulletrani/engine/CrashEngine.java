@@ -58,6 +58,7 @@ public class CrashEngine {
   public static class CurrentRound {
     public long id;
     public long roundNumber;
+    public String roundCode;
     public String serverSeed;
     public String clientSeed;
     public long nonce;
@@ -138,8 +139,11 @@ public class CrashEngine {
   }
 
   private Map<String, Object> roundHistoryMap(GameRound r) {
+    String roundCode = DataStore.resolveRoundCode(r);
     Map<String, Object> m = new LinkedHashMap<>();
     m.put("roundNumber", r.roundNumber);
+    m.put("roundCode", roundCode);
+    m.put("round_code", roundCode);
     m.put("crashMultiplier", r.crashMultiplier);
     m.put("serverSeed", r.serverSeed);
     m.put("clientSeed", r.clientSeed);
@@ -148,6 +152,8 @@ public class CrashEngine {
     m.put("publicHash", r.seedHash);
     m.put("seed_hash", r.seedHash);
     m.put("chain_hash", r.chainHash);
+    m.put("startedAt", r.startedAt);
+    m.put("crashedAt", r.crashedAt);
     return m;
   }
 
@@ -190,6 +196,7 @@ public class CrashEngine {
     CurrentRound cr = new CurrentRound();
     cr.id = saved.id;
     cr.roundNumber = roundNumber;
+    cr.roundCode = saved.roundCode;
     cr.serverSeed = serverSeed;
     cr.clientSeed = clientSeed;
     cr.nonce = nonce;
@@ -206,6 +213,7 @@ public class CrashEngine {
 
     Map<String, Object> prep = new LinkedHashMap<>();
     prep.put("roundNumber", cr.roundNumber);
+    prep.put("roundCode", cr.roundCode);
     prep.put("countdownSeconds", countdownSeconds);
     prep.put("publicHash", cr.publicHash);
     prep.put("nonce", cr.nonce);
@@ -245,6 +253,7 @@ public class CrashEngine {
       b.id = "bot_" + bot.id + "_" + System.currentTimeMillis();
       b.roundId = currentRound != null ? currentRound.id : 0L;
       b.roundNumber = currentRound != null ? currentRound.roundNumber : 0L;
+      b.roundCode = currentRound != null ? currentRound.roundCode : null;
       b.userId = bot.id;
       b.username = bot.username;
       b.avatar = bot.avatar;
@@ -269,6 +278,7 @@ public class CrashEngine {
 
     Map<String, Object> started = new LinkedHashMap<>();
     started.put("roundNumber", currentRound.roundNumber);
+    started.put("roundCode", currentRound.roundCode);
     started.put("activeBets", getAllBetsArray());
     bus.emit("round:started", started);
     bus.emitToAdmins("admin:engine", getAdminEngineState());
@@ -423,8 +433,10 @@ public class CrashEngine {
 
     Map<String, Object> evt = new LinkedHashMap<>();
     evt.put("betId", bet.id);
+    evt.put("betCode", bet.betCode);
     evt.put("roundId", bet.roundId);
     evt.put("roundNumber", bet.roundNumber);
+    evt.put("roundCode", bet.roundCode);
     evt.put("userId", bet.userId);
     evt.put("username", bet.username);
     evt.put("betAmount", bet.betAmount);
@@ -436,8 +448,10 @@ public class CrashEngine {
     Map<String, Object> ok = new LinkedHashMap<>();
     ok.put("success", true);
     ok.put("betId", bet.id);
+    ok.put("betCode", bet.betCode);
     ok.put("roundId", bet.roundId);
     ok.put("roundNumber", bet.roundNumber);
+    ok.put("roundCode", bet.roundCode);
     ok.put("multiplier", cashoutMultiplier);
     ok.put("winAmount", winAmount);
     if (settledBalance != null) ok.put("newBalance", settledBalance);
@@ -465,6 +479,8 @@ public class CrashEngine {
 
       Map<String, Object> roundResult = new LinkedHashMap<>();
       roundResult.put("roundNumber", currentRound.roundNumber);
+      roundResult.put("roundCode", currentRound.roundCode);
+      roundResult.put("round_code", currentRound.roundCode);
       roundResult.put("crashMultiplier", finalMultiplier);
       roundResult.put("serverSeed", currentRound.serverSeed);
       roundResult.put("clientSeed", currentRound.clientSeed);
@@ -474,11 +490,13 @@ public class CrashEngine {
       roundResult.put("seed_hash", currentRound.publicHash);
       roundResult.put("chain_hash", currentRound.chainHash);
       roundResult.put("prev_chain_hash", currentRound.prevChainHash);
+      roundResult.put("crashedAt", java.time.Instant.now().toString());
       recentHistory.add(roundResult);
       while (recentHistory.size() > 50) recentHistory.remove(0);
 
       Map<String, Object> crashed = new LinkedHashMap<>();
       crashed.put("roundNumber", currentRound.roundNumber);
+      crashed.put("roundCode", currentRound.roundCode);
       crashed.put("finalMultiplier", finalMultiplier);
       crashed.put("serverSeed", currentRound.serverSeed);
       crashed.put("clientSeed", currentRound.clientSeed);
@@ -568,12 +586,14 @@ public class CrashEngine {
     Double parsedAuto = (autoCashout != null && autoCashout >= 1.01) ? DataStore.round2(autoCashout) : null;
     String walletSource = useOperations ? "operations" : (useProvider ? provider.providerId() : "local");
     String providerCode = (useOperations || useProvider) ? provider.gameCode() : null;
-    Bet saved = db.insertBet(currentRound.id, userId, panelId, amount, parsedAuto, walletSource, providerCode);
+    Bet saved = db.insertBet(currentRound.id, currentRound.roundCode, userId, panelId, amount, parsedAuto, walletSource, providerCode);
 
     ActiveBet bet = new ActiveBet();
     bet.id = saved.id;
+    bet.betCode = saved.betCode;
     bet.roundId = currentRound.id;
     bet.roundNumber = currentRound.roundNumber;
+    bet.roundCode = currentRound.roundCode;
     bet.userId = userId;
     bet.username = user.username;
     bet.avatar = "🧑‍✈️";
@@ -595,8 +615,9 @@ public class CrashEngine {
     bus.emit("round:new_bet", Map.of("bet", publicBetDto(bet)));
 
     Map<String, Object> ok = new LinkedHashMap<>();
-    ok.put("success", true); ok.put("betId", bet.id); ok.put("roundId", bet.roundId);
-    ok.put("roundNumber", bet.roundNumber); ok.put("newBalance", providerBalance);
+    ok.put("success", true); ok.put("betId", bet.id); ok.put("betCode", bet.betCode);
+    ok.put("roundId", bet.roundId); ok.put("roundNumber", bet.roundNumber);
+    ok.put("roundCode", bet.roundCode); ok.put("newBalance", providerBalance);
     ok.put("provider", useProvider);
     return ok;
   }
@@ -720,6 +741,7 @@ public class CrashEngine {
     m.put("state", state);
     m.put("currentMultiplier", currentMultiplier);
     m.put("roundNumber", currentRound != null ? currentRound.roundNumber : null);
+    m.put("roundCode", currentRound != null ? currentRound.roundCode : null);
     m.put("publicHash", currentRound != null ? currentRound.publicHash : null);
     m.put("nonce", currentRound != null ? currentRound.nonce : null);
     m.put("chainHash", currentRound != null ? currentRound.chainHash : null);
@@ -743,8 +765,10 @@ public class CrashEngine {
     Map<String, Object> m = new LinkedHashMap<>();
     m.put("id", b.id);
     m.put("betId", b.id);
+    m.put("betCode", b.betCode);
     m.put("roundId", b.roundId);
     m.put("roundNumber", b.roundNumber);
+    m.put("roundCode", b.roundCode);
     m.put("userId", b.userId);
     m.put("username", b.username);
     m.put("avatar", b.avatar != null ? b.avatar : "🧑‍✈️");
@@ -763,6 +787,7 @@ public class CrashEngine {
     m.put("state", state); m.put("paused", paused);
     m.put("currentMultiplier", currentMultiplier);
     m.put("roundNumber", currentRound != null ? currentRound.roundNumber : null);
+    m.put("roundCode", currentRound != null ? currentRound.roundCode : null);
     m.put("crashTarget", getCrashTarget());
     m.put("nextCrashOverride", nextCrashOverride);
     m.put("publicHash", currentRound != null ? currentRound.publicHash : null);

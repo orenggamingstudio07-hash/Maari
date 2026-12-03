@@ -204,6 +204,27 @@ public class AdminController {
     } catch (Exception e) { return deny(e); }
   }
 
+  @GetMapping("/history/players")
+  public ResponseEntity<?> playerHistory(@RequestHeader("Authorization") String auth,
+                                         @RequestParam(required = false) Long userId,
+                                         @RequestParam(defaultValue = "100") int limit) {
+    try {
+      requireAdmin(auth);
+      Map<String, Object> data = db.adminPlayerHistory(userId, limit);
+      data.put("success", true);
+      return ResponseEntity.ok(data);
+    } catch (Exception e) { return deny(e); }
+  }
+
+  @GetMapping("/history/rounds")
+  public ResponseEntity<?> roundHistory(@RequestHeader("Authorization") String auth,
+                                        @RequestParam(defaultValue = "100") int limit) {
+    try {
+      requireAdmin(auth);
+      return ResponseEntity.ok(Map.of("success", true, "rounds", db.adminRoundHistory(limit)));
+    } catch (Exception e) { return deny(e); }
+  }
+
   @PostMapping("/force-crash")
   public ResponseEntity<?> forceCrash(@RequestHeader("Authorization") String auth, @RequestBody(required = false) Map<String, Object> body) {
     try {

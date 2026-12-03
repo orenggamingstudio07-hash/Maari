@@ -7,6 +7,7 @@ import {
   Settings2,
   Link2,
   ScrollText,
+  History,
   CreditCard,
   X
 } from 'lucide-react';
@@ -18,6 +19,7 @@ export const ADMIN_NAV = [
   { path: '/settings', label: 'Risk & Math Config', Icon: Settings2 },
   { path: '/provider', label: 'Provider Integration', Icon: Link2 },
   { path: '/rounds', label: 'Provably Fair Ledger', Icon: ScrollText },
+  { path: '/history', label: 'Player & Round History', Icon: History },
   { path: '/transactions', label: 'All Transactions', Icon: CreditCard }
 ];
 
@@ -25,9 +27,8 @@ export default function AdminSidebar({ open = true, onClose }) {
   return (
     <>
       <div
-        className={`fixed inset-0 z-30 bg-black/60 backdrop-blur-[2px] transition-opacity lg:hidden ${
-          open ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-        }`}
+        className={`fixed inset-0 z-30 bg-black/60 backdrop-blur-[2px] transition-opacity lg:hidden ${open ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+          }`}
         onClick={onClose}
         aria-hidden={!open}
       />
@@ -63,10 +64,9 @@ export default function AdminSidebar({ open = true, onClose }) {
               to={path}
               onClick={onClose}
               className={({ isActive }) =>
-                `w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left ${
-                  isActive
-                    ? 'bg-gradient-to-r from-red-600/20 to-rose-600/10 border border-red-500/30 text-white shadow-md'
-                    : 'text-gray-400 hover:bg-white/5 hover:text-gray-200 border border-transparent'
+                `w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-left ${isActive
+                  ? 'bg-gradient-to-r from-red-600/20 to-rose-600/10 border border-red-500/30 text-white shadow-md'
+                  : 'text-gray-400 hover:bg-white/5 hover:text-gray-200 border border-transparent'
                 }`
               }
             >

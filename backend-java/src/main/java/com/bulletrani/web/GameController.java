@@ -56,6 +56,11 @@ public class GameController {
   public Map<String, Object> history(@RequestParam(defaultValue = "30") int limit) {
     limit = Math.max(1, Math.min(limit, 100));
     List<GameRound> rows = db.recentCompleted(limit);
+    for (GameRound r : rows) {
+      if (r.roundCode == null || r.roundCode.isBlank()) {
+        r.roundCode = DataStore.resolveRoundCode(r);
+      }
+    }
     return Map.of("history", rows);
   }
 

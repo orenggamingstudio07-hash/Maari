@@ -4,9 +4,14 @@ export default function RoundsLedgerTab({ history, onRefresh }) {
   const [searchRound, setSearchRound] = useState('');
   const [copiedId, setCopiedId] = useState(null);
 
-  const filteredHistory = history.filter((r) =>
-    !searchRound || String(r.round_number || r.roundNumber).includes(searchRound)
-  );
+  const filteredHistory = history.filter((r) => {
+    if (!searchRound) return true;
+    const q = searchRound.toLowerCase();
+    return (
+      String(r.round_number || r.roundNumber || '').toLowerCase().includes(q) ||
+      String(r.round_code || r.roundCode || '').toLowerCase().includes(q)
+    );
+  });
 
   const handleCopy = (text, id) => {
     navigator.clipboard.writeText(text);
@@ -56,7 +61,13 @@ export default function RoundsLedgerTab({ history, onRefresh }) {
             {filteredHistory.length > 0 ? (
               filteredHistory.map((r) => (
                 <tr key={r.id} className="hover:bg-white/[0.02]">
-                  <td className="p-3 text-gray-300 font-bold">#{r.round_number || r.roundNumber}</td>
+                  <td className="p-3 text-gray-300 font-bold whitespace-nowrap">
+                    {r.round_code || r.roundCode ? (
+                      <span>{r.round_code || r.roundCode} <span className="text-gray-500">(#{r.round_number || r.roundNumber})</span></span>
+                    ) : (
+                      <span>#{r.round_number || r.roundNumber}</span>
+                    )}
+                  </td>
                   <td className="p-3 text-right font-black text-amber-400 text-sm">
                     {(r.crash_multiplier || r.crashMultiplier).toFixed(2)}x
                   </td>

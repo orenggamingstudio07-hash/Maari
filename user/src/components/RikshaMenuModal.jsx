@@ -2,6 +2,7 @@ import React from 'react';
 import {
   IconPlane,
   IconWallet,
+  IconClock,
   IconVolumeUp,
   IconVolumeMute
 } from './Icons';
@@ -16,9 +17,8 @@ function ToggleRow({ label, hint, enabled, onToggle }) {
       <button
         type="button"
         onClick={onToggle}
-        className={`flex items-center gap-1.5 px-3 py-1 rounded-lg font-bold transition-all cursor-pointer ${
-          enabled ? 'bg-emerald-600 text-white' : 'bg-gray-700 text-gray-400'
-        }`}
+        className={`flex items-center gap-1.5 px-3 py-1 rounded-lg font-bold transition-all cursor-pointer ${enabled ? 'bg-emerald-600 text-white' : 'bg-gray-700 text-gray-400'
+          }`}
       >
         {enabled ? (
           <>
@@ -43,6 +43,7 @@ export default function RikshaMenuModal({
   onToggleSound,
   onToggleMusic,
   onOpenWallet,
+  onOpenHistory,
   onOpenHowToPlay,
   onOpenAuth,
   onLogout,
@@ -95,6 +96,20 @@ export default function RikshaMenuModal({
             </div>
             <span className="font-mono text-emerald-400 font-bold">₹{user?.balance?.toFixed(2)}</span>
           </button>
+
+          {/* Bet & Round History */}
+          {onOpenHistory && (
+            <button
+              onClick={() => { onClose(); onOpenHistory(); }}
+              className="w-full flex items-center justify-between p-3 rounded-xl bg-black/40 hover:bg-white/5 border border-white/5 text-left transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5">
+                <IconClock className="w-4 h-4 text-[#facc15]" />
+                <span className="font-semibold text-gray-200">Bet &amp; Round History</span>
+              </div>
+              <span className="text-[10px] font-mono text-amber-300/80">RND / BET</span>
+            </button>
+          )}
 
           {/* How to Play */}
           <button

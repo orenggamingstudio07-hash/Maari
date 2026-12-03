@@ -10,6 +10,7 @@ import PlayersTab from './components/PlayersTab';
 import SettingsTab from './components/SettingsTab';
 import ProviderTab from './components/ProviderTab';
 import RoundsLedgerTab from './components/RoundsLedgerTab';
+import HistoryTab from './components/HistoryTab';
 import TransactionsTab from './components/TransactionsTab';
 import './App.css';
 import { API_BASE, SOCKET_URL } from './config';
@@ -562,6 +563,10 @@ export default function AdminApp() {
             <Route
               path="/rounds"
               element={<RoundsLedgerTab history={history} onRefresh={fetchHistory} />}
+            />
+            <Route
+              path="/history"
+              element={<HistoryTab token={token} apiBase={API_BASE} />}
             />
             <Route
               path="/transactions"
