@@ -1,6 +1,23 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { normalizeBetRecord, copyToClipboard } from '../historyUtils';
 import { IconCopy, IconCheck } from './Icons';
+
+const STATUS_RANK = { active: 0, cashed_out: 2, lost: 2, cancelled: 2, refunded: 2 };
+
+function mergeRawBet(prev, next) {
+  if (!prev) return next;
+  const prevRank = STATUS_RANK[String(prev.status || 'active').toLowerCase()] ?? 1;
+  const nextRank = STATUS_RANK[String(next.status || 'active').toLowerCase()] ?? 1;
+  const winner = nextRank > prevRank ? next : prev;
+  const loser = nextRank > prevRank ? prev : next;
+  return {
+    ...loser,
+    ...winner,
+    createdAt: prev.createdAt || prev.created_at || next.createdAt || next.created_at || null,
+    roundCrashMultiplier:
+      prev.roundCrashMultiplier ?? prev.round_crash_multiplier ?? next.roundCrashMultiplier ?? next.round_crash_multiplier ?? null
+  };
+}
 
 export default function TopGunPlayersList({
   allBets,
@@ -11,12 +28,20 @@ export default function TopGunPlayersList({
 }) {
   const [tab, setTab] = useState('all'); // all | my | top
   const [copiedKey, setCopiedKey] = useState(null);
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
 
   const handleCopy = async (text, key) => {
     const ok = await copyToClipboard(text);
     if (ok) {
       setCopiedKey(key);
-      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1400);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 1400);
     }
   };
 
@@ -49,21 +74,31 @@ export default function TopGunPlayersList({
 
   let displayList = mapped;
   if (tab === 'my') {
-    const merged = new Map();
+    const mergedRaw = new Map();
     const fallbackRound = { roundNumber: currentRoundNumber, roundCode: currentRoundCode };
-    (myBets || []).forEach((b, idx) => {
-      const row = normalizeBetRecord(b, fallbackRound);
-      merged.set(String(row.betId || idx), row);
-    });
-    if (currentUserId && Array.isArray(allBets)) {
+    const upsertRaw = (b, fallbackKey) => {
+      const idVal = b?.betId ?? b?.bet_id ?? b?.id;
+      const key = idVal != null ? `id-${idVal}` : fallbackKey;
+      mergedRaw.set(key, mergeRawBet(mergedRaw.get(key), b));
+    };
+
+    (myBets || []).forEach((b, idx) => upsertRaw(b, `hist-${idx}`));
+    if (currentUserId != null && Array.isArray(allBets)) {
       allBets
-        .filter((b) => b.userId === currentUserId)
-        .forEach((b, idx) => {
-          const row = normalizeBetRecord(b, fallbackRound);
-          merged.set(String(row.betId || `live-${idx}`), row);
-        });
+        .filter((b) => !b.isBot && b.userId != null && String(b.userId) === String(currentUserId))
+        .forEach((b, idx) => upsertRaw(b, `live-${idx}`));
     }
-    displayList = Array.from(merged.values()).sort((a, b) => Number(b.betId || 0) - Number(a.betId || 0));
+
+    displayList = Array.from(mergedRaw.entries())
+      .map(([rowKey, raw]) => ({ ...normalizeBetRecord(raw, fallbackRound), rowKey }))
+      .sort((a, b) => {
+        const aId = Number(a.betId);
+        const bId = Number(b.betId);
+        if (Number.isFinite(aId) && Number.isFinite(bId) && aId !== bId) return bId - aId;
+        const aTs = a.createdAt ? Date.parse(a.createdAt) : 0;
+        const bTs = b.createdAt ? Date.parse(b.createdAt) : 0;
+        return (Number.isFinite(bTs) ? bTs : 0) - (Number.isFinite(aTs) ? aTs : 0);
+      });
   } else if (tab === 'top') {
     displayList = [...mapped]
       .filter((p) => p.win)
@@ -73,9 +108,8 @@ export default function TopGunPlayersList({
     }
   }
 
-  const totalCount = tab === 'all'
-    ? (allBets && allBets.length > 0 ? allBets.length : 928)
-    : displayList.length;
+  const allCount = allBets && allBets.length > 0 ? allBets.length : 928;
+  const totalCount = tab === 'all' ? allCount : displayList.length;
 
   const avatarColors = [
     'bg-[#3b4a6b]',
@@ -96,7 +130,7 @@ export default function TopGunPlayersList({
       <div className="flex items-center justify-between gap-1 px-1 pb-1 shrink-0">
         <div className="flex items-center gap-1 bg-[#24060e]/90 border border-[#eab308]/40 rounded-full p-0.5 w-full">
           {[
-            { id: 'all', label: `All (${totalCount})` },
+            { id: 'all', label: `All (${allCount})` },
             { id: 'my', label: 'My Bets' },
             { id: 'top', label: 'Top' }
           ].map((t) => (
@@ -117,10 +151,10 @@ export default function TopGunPlayersList({
       {/* Column headers */}
       <div className="px-2 py-1 text-[10px] font-bold text-amber-200/90 uppercase tracking-wider shrink-0">
         {tab === 'my' ? (
-          <div className="grid grid-cols-3 w-full">
-            <span className="text-left">Bet Amt</span>
-            <span className="text-center">Cashout</span>
-            <span className="text-right">Profit / Loss</span>
+          <div className="grid grid-cols-12 w-full gap-1">
+            <span className="col-span-3 text-left">Bet Amt</span>
+            <span className="col-span-5 text-center">Cashout</span>
+            <span className="col-span-4 text-right">Profit / Loss</span>
           </div>
         ) : (
           <div className="grid grid-cols-12 w-full">
@@ -138,9 +172,10 @@ export default function TopGunPlayersList({
           <div className="text-center text-amber-100/60 text-xs py-6">No bets yet</div>
         ) : tab === 'my' ? (
           displayList.map((p) => {
-            const isWin = p.status === 'cashed_out' || p.winAmount > 0;
-            const isCancelled = p.status === 'cancelled';
-            const isActive = p.status === 'active';
+            const status = String(p.status || '').toLowerCase();
+            const isWin = status === 'cashed_out' || p.winAmount > 0;
+            const isCancelled = status === 'cancelled' || status === 'refunded';
+            const isActive = status === 'active';
             const cashoutText = isWin
               ? `${p.cashoutMultiplier ? `${Number(p.cashoutMultiplier).toFixed(2)}x · ` : ''}₹${formatAmt(p.winAmount)}`
               : isCancelled
@@ -150,25 +185,24 @@ export default function TopGunPlayersList({
                   : 'Crash';
             return (
               <div
-                key={p.id}
-                className={`px-2 py-1.5 text-[11px] font-bold space-y-1 ${
-                  isWin
-                    ? 'bg-[#143a24]/70'
-                    : isCancelled
-                      ? 'bg-[#3b2f15]/45'
-                      : 'bg-[#4f1020]/55'
-                }`}
+                key={p.rowKey}
+                className={`px-2 py-1.5 text-[11px] font-bold space-y-1 ${isWin
+                  ? 'bg-[#143a24]/70'
+                  : isCancelled
+                    ? 'bg-[#3b2f15]/45'
+                    : 'bg-[#4f1020]/55'
+                  }`}
               >
                 {/* Line 1: Round ID then Bet ID with copy buttons */}
                 <div className="flex items-center justify-between gap-1.5 text-[10px] font-mono border-b border-white/10 pb-0.5">
                   <button
                     type="button"
-                    onClick={() => handleCopy(p.roundCode, `sr-${p.id}`)}
+                    onClick={() => handleCopy(p.roundCode, `sr-${p.rowKey}`)}
                     title={`Copy Round ID: ${p.roundCode}`}
-                    className="inline-flex items-center gap-1 text-white/90 hover:text-[#facc15] truncate cursor-pointer"
+                    className="min-w-0 inline-flex items-center gap-1 text-white/90 hover:text-[#facc15] cursor-pointer"
                   >
                     <span className="truncate">{p.roundCode}</span>
-                    {copiedKey === `sr-${p.id}` ? (
+                    {copiedKey === `sr-${p.rowKey}` ? (
                       <IconCheck className="w-3 h-3 text-emerald-400 shrink-0" />
                     ) : (
                       <IconCopy className="w-3 h-3 text-amber-200/75 shrink-0" />
@@ -177,12 +211,12 @@ export default function TopGunPlayersList({
 
                   <button
                     type="button"
-                    onClick={() => handleCopy(p.betCode, `sb-${p.id}`)}
+                    onClick={() => handleCopy(p.betCode, `sb-${p.rowKey}`)}
                     title={`Copy Bet ID: ${p.betCode}`}
-                    className="inline-flex items-center gap-1 text-[#facc15] hover:text-white truncate cursor-pointer"
+                    className="min-w-0 inline-flex items-center gap-1 text-[#facc15] hover:text-white cursor-pointer"
                   >
                     <span className="truncate">{p.betCode}</span>
-                    {copiedKey === `sb-${p.id}` ? (
+                    {copiedKey === `sb-${p.rowKey}` ? (
                       <IconCheck className="w-3 h-3 text-emerald-400 shrink-0" />
                     ) : (
                       <IconCopy className="w-3 h-3 text-[#facc15]/80 shrink-0" />
@@ -191,15 +225,15 @@ export default function TopGunPlayersList({
                 </div>
 
                 {/* Line 2: Bet Amount | Cashout | Profit/Loss */}
-                <div className="grid grid-cols-3 items-center gap-1 tabular-nums">
-                  <div className="text-left text-white/95 truncate">
+                <div className="grid grid-cols-12 items-center gap-1 tabular-nums">
+                  <div className="col-span-3 text-left text-white/95 truncate">
                     ₹{formatAmt(p.betAmount)}
                   </div>
-                  <div className={`text-center truncate ${isWin ? 'text-[#4ade80]' : 'text-amber-100/75'}`}>
+                  <div className={`col-span-5 text-center truncate ${isWin ? 'text-[#4ade80]' : 'text-amber-100/75'}`}>
                     {cashoutText}
                   </div>
                   <div
-                    className={`text-right truncate ${
+                    className={`col-span-4 text-right truncate ${
                       p.profitInfo.tone === 'win'
                         ? 'text-[#4ade80]'
                         : p.profitInfo.tone === 'loss'

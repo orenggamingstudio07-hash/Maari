@@ -342,7 +342,7 @@ export default function App() {
         winAmount: data.winAmount
       } : b));
 
-      if (user && data.userId === user.id) {
+      if ((token || providerMode) && user && data.userId === user.id) {
         sound.playCashout();
         setActiveBets(prev => {
           const next = { ...prev };
@@ -690,7 +690,7 @@ export default function App() {
             <TopGunPlayersList
               allBets={allBets}
               myBets={myBets}
-              currentUserId={user?.id}
+              currentUserId={token || providerMode ? user?.id : null}
               currentRoundNumber={roundNumber}
               currentRoundCode={roundCode}
             />

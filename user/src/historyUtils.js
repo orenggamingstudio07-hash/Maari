@@ -99,10 +99,16 @@ export function normalizeBetRecord(b, fallbackRound = {}) {
     b?.round_id ??
     fallbackRound?.roundNumber ??
     1;
+  const hasExplicitRound =
+    (b?.roundNumber ?? b?.round_number ?? b?.roundId ?? b?.round_id) != null;
+  const matchesFallbackRound =
+    !hasExplicitRound ||
+    (fallbackRound?.roundNumber != null &&
+      Number(roundNumber) === Number(fallbackRound.roundNumber));
   const roundCode =
     b?.roundCode ||
     b?.round_code ||
-    fallbackRound?.roundCode ||
+    (matchesFallbackRound ? fallbackRound?.roundCode : null) ||
     formatRoundCode({ roundNumber, createdAt });
   const betCode = formatBetCode({ ...b, betId, createdAt });
   const betAmount = Number(b?.betAmount ?? b?.bet_amount ?? 0);
